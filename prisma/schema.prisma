@@ -1,0 +1,374 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  EXAMINER
+  CANDIDATE
+}
+
+enum QuestionType {
+  MCQ
+  TRUE_FALSE
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ExamStatus {
+  DRAFT
+  PUBLISHED
+  CANCELLED
+}
+
+enum NegativeMarkingMode {
+  OFF
+  PER_QUESTION
+  UNIFORM
+}
+
+enum ResultReleaseMode {
+  IMMEDIATE
+  AFTER_SCHEDULE_END
+}
+
+enum ScheduleStatus {
+  SCHEDULED
+  ONGOING
+  COMPLETED
+  CANCELLED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  AUTO_SUBMITTED
+  EVALUATED
+}
+
+enum FlagReviewStatus {
+  PENDING
+  REVIEWED
+  DISMISSED
+  ESCALATED
+}
+
+enum ActivityEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGOUT
+  TAB_SWITCH
+  PAGE_LEAVE
+  COPY_PASTE
+  RIGHT_CLICK
+  FULLSCREEN_EXIT
+  FULLSCREEN_BLOCKED
+  EXAM_STARTED
+  EXAM_SUBMITTED
+  EXAM_AUTO_SUBMITTED
+  REATTEMPT_GRANTED
+  USER_CREATED
+  USER_UPDATED
+  EXAM_PUBLISHED
+  EXAM_CLONED
+  SCHEDULE_CREATED
+  SCHEDULE_UPDATED
+  POLICY_UPDATED
+  FLAG_REVIEWED
+  RESULT_ACCESSED
+}
+
+enum NotificationType {
+  EXAM_SCHEDULED
+  SCHEDULE_UPDATED
+  EXAM_CANCELLED
+  REMINDER_24H
+  REMINDER_1H
+  RESULT_PUBLISHED
+  REATTEMPT_GRANTED
+  SYSTEM
+}
+
+model User {
+  id               String    @id @default(cuid())
+  name             String
+  email            String    @unique
+  passwordHash     String
+  role             Role      @default(CANDIDATE)
+  isActive         Boolean   @default(true)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  sessions          UserSession[]
+  questions         Question[]
+  createdExams      Exam[]
+  createdSchedules  ExamSchedule[]
+  eligibleSchedules EligibleCandidate[]
+  attempts          ExamAttempt[]
+  activityLogs      ActivityLog[]
+  notifications     Notification[]
+
+  @@index([role, isActive])
+}
+
+model UserSession {
+  id           String    @id @default(cuid())
+  userId       String
+  lastActiveAt DateTime  @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+}
+
+model SystemSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+model QuestionCategory {
+  id          String     @id @default(cuid())
+  name        String
+  subject     String
+  topic       String
+  description String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  questions Question[]
+
+  @@unique([subject, topic])
+  @@index([subject])
+}
+
+model Question {
+  id              String       @id @default(cuid())
+  categoryId      String
+  createdById     String
+  statement       String
+  type            QuestionType
+  options         Json
+  correctOptionId String
+  difficulty      Difficulty   @default(MEDIUM)
+  marks           Float        @default(1)
+  negativeMarks   Float        @default(0)
+  isArchived      Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  category      QuestionCategory    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy     User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  examQuestions ExamQuestion[]
+  responses     CandidateResponse[]
+
+  @@index([categoryId])
+  @@index([createdById])
+  @@index([difficulty, type, isArchived])
+}
+
+model Exam {
+  id                     String              @id @default(cuid())
+  createdById            String
+  title                  String
+  description            String?
+  subject                String
+  instructions           String
+  durationMinutes        Int
+  totalMarks             Float
+  passMarks              Float?
+  passingPercentage      Float?
+  negativeMarkingEnabled Boolean             @default(true)
+  negativeMarkingMode    NegativeMarkingMode @default(PER_QUESTION)
+  uniformNegativeMarks   Float               @default(0)
+  allowNegativeTotal     Boolean             @default(false)
+  resultRelease          ResultReleaseMode   @default(IMMEDIATE)
+  allowAnswerReview      Boolean             @default(true)
+  shuffleQuestions       Boolean             @default(false)
+  shuffleOptions         Boolean             @default(false)
+  requireFullscreen      Boolean             @default(false)
+  status                 ExamStatus          @default(DRAFT)
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  createdBy     User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  examQuestions ExamQuestion[]
+  schedules     ExamSchedule[]
+
+  @@index([createdById])
+  @@index([status, subject])
+}
+
+model ExamQuestion {
+  id                    String   @id @default(cuid())
+  examId                String
+  questionId            String
+  orderIndex            Int
+  marksOverride         Float?
+  negativeMarksOverride Float?
+  statementSnapshot     String?
+  optionsSnapshot       Json?
+  correctOptionSnapshot String?
+  createdAt             DateTime @default(now())
+
+  exam     Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([examId, questionId])
+  @@unique([examId, orderIndex])
+  @@index([examId, orderIndex])
+  @@index([questionId])
+}
+
+model ExamSchedule {
+  id          String         @id @default(cuid())
+  examId      String
+  createdById String
+  title       String
+  startTime   DateTime
+  endTime     DateTime
+  status      ScheduleStatus @default(SCHEDULED)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  exam               Exam                @relation(fields: [examId], references: [id], onDelete: Restrict)
+  createdBy          User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  eligibleCandidates EligibleCandidate[]
+  attempts           ExamAttempt[]
+
+  @@index([examId])
+  @@index([createdById])
+  @@index([status, startTime, endTime])
+}
+
+model EligibleCandidate {
+  id          String   @id @default(cuid())
+  scheduleId  String
+  userId      String
+  maxAttempts Int      @default(1)
+  assignedAt  DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  schedule ExamSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleId, userId])
+  @@index([userId])
+  @@index([scheduleId])
+}
+
+model ExamAttempt {
+  id                      String           @id @default(cuid())
+  scheduleId              String
+  userId                  String
+  attemptNumber           Int              @default(1)
+  status                  AttemptStatus    @default(IN_PROGRESS)
+  isAutoSubmitted         Boolean          @default(false)
+  startedAt               DateTime         @default(now())
+  expiresAt               DateTime
+  submittedAt             DateTime?
+  lastViewedQuestionIndex Int              @default(0)
+  activeSessionId         String?
+  isFlagged               Boolean          @default(false)
+  flagStatus              FlagReviewStatus @default(PENDING)
+  flagReviewNote          String?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  schedule     ExamSchedule        @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  user         User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  responses    CandidateResponse[]
+  result       Result?
+  activityLogs ActivityLog[]
+
+  @@unique([scheduleId, userId, attemptNumber])
+  @@index([userId])
+  @@index([scheduleId, status])
+  @@index([status, expiresAt])
+}
+
+model CandidateResponse {
+  id               String    @id @default(cuid())
+  attemptId        String
+  questionId       String
+  selectedOptionId String?
+  markedForReview  Boolean   @default(false)
+  clientSeq        Int       @default(0)
+  answeredAt       DateTime?
+  updatedAt        DateTime  @updatedAt
+
+  attempt  ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question    @relation(fields: [questionId], references: [id], onDelete: Restrict)
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+  @@index([questionId])
+}
+
+model Result {
+  id              String   @id @default(cuid())
+  attemptId       String   @unique
+  totalMarks      Float
+  obtainedMarks   Float
+  percentage      Float    @default(0)
+  correctCount    Int
+  incorrectCount  Int
+  unansweredCount Int
+  passed          Boolean?
+  questionScores  Json?
+  evaluatedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  attempt ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@index([evaluatedAt])
+}
+
+model ActivityLog {
+  id         String            @id @default(cuid())
+  attemptId  String?
+  userId     String?
+  eventType  ActivityEventType
+  details    Json?
+  clientTime DateTime?
+  createdAt  DateTime          @default(now())
+
+  attempt ExamAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  user    User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([attemptId, createdAt])
+  @@index([userId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model Notification {
+  id         String           @id @default(cuid())
+  userId     String
+  scheduleId String?
+  title      String
+  message    String
+  type       NotificationType @default(SYSTEM)
+  isRead     Boolean          @default(false)
+  link       String?
+  createdAt  DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([userId, scheduleId, type])
+}
